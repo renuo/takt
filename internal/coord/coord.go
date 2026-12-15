@@ -900,6 +900,9 @@ func (c *Coordinator) scheduleTick() {
 				}
 				j.Needs.Cores = act.GrantedCores
 			}
+			if j.Needs.Cores <= 0 {
+				j.RunCores = act.GrantedCores
+			}
 			if act.ClampMemMB > 0 {
 				j.MemClampMB = act.ClampMemMB
 				j.ClampNote = act.ClampNote
@@ -1004,7 +1007,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	}
 	capCores := j.Needs.Cores
 	if capCores <= 0 {
-		capCores = eff.Cores
+		capCores = max(j.RunCores, eff.Cores)
 	}
 	// capMem is the job container's own cap; its sidecars get the rest of
 	// the reservation (eff.SidecarMemMB).

@@ -849,6 +849,7 @@ type Job struct {
 	Retries       int       `json:"retries"`
 	Requeues      int       `json:"requeues,omitempty"`    // times it went back to the queue because its machine was stopped, or its link failed as it was starting
 	AskedCores    int       `json:"asked_cores,omitempty"` // the cores it asked for, when a machine granted fewer
+	RunCores      int       `json:"run_cores,omitempty"`   // the cores a job that asked for none runs on: its machine's free ones
 	TriedMachines []string  `json:"tried_machines,omitempty"`
 	TriedAt       time.Time `json:"tried_at,omitempty"` // when the last of TriedMachines failed it
 	PeakMemMB     int       `json:"peak_mem_mb,omitempty"`
