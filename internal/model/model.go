@@ -850,6 +850,7 @@ type Job struct {
 	Requeues      int       `json:"requeues,omitempty"`    // times it went back to the queue because its machine was stopped, or its link failed as it was starting
 	AskedCores    int       `json:"asked_cores,omitempty"` // the cores it asked for, when a machine granted fewer
 	RunCores      int       `json:"run_cores,omitempty"`   // the cores a job that asked for none runs on: its machine's free ones
+	RunMemMB      int       `json:"run_mem_mb,omitempty"`  // what such a job holds on them, sidecars included, from its memory per core
 	TriedMachines []string  `json:"tried_machines,omitempty"`
 	TriedAt       time.Time `json:"tried_at,omitempty"` // when the last of TriedMachines failed it
 	PeakMemMB     int       `json:"peak_mem_mb,omitempty"`
@@ -1086,10 +1087,11 @@ type HistoryStats struct {
 	P50Sec        float64 `json:"p50_sec"`
 	PeakMemMB     int     `json:"peak_mem_mb"`
 	P95MemMB      int     `json:"p95_mem_mb"`
-	SidecarPeakMB int     `json:"sidecar_peak_mb,omitempty"` // highest compose sidecar total measured
-	FailedPeakMB  int     `json:"failed_peak_mb,omitempty"`  // highest peak of failed runs (store.FailedRaisesSize): it may raise the size, never set it
-	CapKillMB     int     `json:"cap_kill_mb,omitempty"`     // highest memory cap a run was killed at: its peak is that cap, not what it needed
-	P95AvgCores   float64 `json:"p95_avg_cores"`             // p95 of each run's average cores: what it keeps busy, not its bursts
+	SidecarPeakMB int     `json:"sidecar_peak_mb,omitempty"`  // highest compose sidecar total measured
+	FailedPeakMB  int     `json:"failed_peak_mb,omitempty"`   // highest peak of failed runs (store.FailedRaisesSize): it may raise the size, never set it
+	CapKillMB     int     `json:"cap_kill_mb,omitempty"`      // highest memory cap a run was killed at: its peak is that cap, not what it needed
+	P95AvgCores   float64 `json:"p95_avg_cores"`              // p95 of each run's average cores: what it keeps busy, not its bursts
+	P95MemPerCore float64 `json:"p95_mem_per_core,omitempty"` // p95 of each run's peak memory over the cores it ran on, in MB
 	PassCount     int     `json:"pass_count"`
 	InfraFails    int     `json:"infra_fails"`
 }

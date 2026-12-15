@@ -198,3 +198,26 @@ func TestAJobThatAskedNoCoresRunsOnTheFreeOnes(t *testing.T) {
 		t.Fatalf("got %+v, want it started on the machine's free cores", acts)
 	}
 }
+
+func TestAJobThatAskedNoCoresGetsTheMemoryForThem(t *testing.T) {
+	now := time.Now()
+	m := model.Machine{Name: "tower", Cores: 32, MemTotalMB: 94208, MemAvailMB: 80000, Online: true, Features: []string{"linux"}}
+	// It ran on 10 cores and used 6 GB: 600 MB a core.
+	hist := map[string]model.HistoryStats{"unit": {Kind: "unit", SizeRuns: 5, PeakMemMB: 6000, P95MemMB: 6000, P95AvgCores: 5, P95MemPerCore: 600}}
+	j := model.Job{ID: "j", Kind: "unit", State: model.StateQueued, SnapshotRef: "s", CreatedAt: now}
+
+	acts := Plan(Snapshot{Now: now, Machines: []model.Machine{m}, Queued: []model.Job{j}, History: hist})
+	if len(acts) != 1 || acts[0].Kind != ActionStart {
+		t.Fatalf("got %+v, want it started", acts)
+	}
+	if want := int(600 * float64(acts[0].GrantedCores)); acts[0].RunMemMB < want {
+		t.Fatalf("holds %d MB on %d cores, want at least %d", acts[0].RunMemMB, acts[0].GrantedCores, want)
+	}
+
+	// With 12 GB free it runs on the cores that memory covers.
+	m.MemTotalMB, m.MemAvailMB = 16384, 12288
+	acts = Plan(Snapshot{Now: now, Machines: []model.Machine{m}, Queued: []model.Job{j}, History: hist})
+	if len(acts) != 1 || acts[0].Kind != ActionStart || acts[0].GrantedCores >= 20 || acts[0].GrantedCores < 5 {
+		t.Fatalf("got %+v, want fewer cores, as many as its memory allows", acts)
+	}
+}

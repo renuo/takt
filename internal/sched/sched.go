@@ -47,6 +47,7 @@ type Action struct {
 	Machine      string
 	GrantedCores int // Elastic core grant (<= asked cores); 0 means EffectiveNeeds.Cores
 	ClampMemMB   int // Set when the job asked more memory than any eligible machine can give
+	RunMemMB     int // A job that asked for no cores and no memory: what it holds on its GrantedCores
 	ClampNote    string
 	Reason       string // a wait's why; a start's note when it runs in a VM a native machine wouldn't need
 }
@@ -486,6 +487,36 @@ func runCores(j model.Job, granted int, elastic bool, free int) int {
 	return granted
 }
 
+// LearnedMemPerCore is the memory j's runs used per core they ran on, in MB:
+// a test suite starts a worker per core, so what it needs grows with them.
+func LearnedMemPerCore(j model.Job, history map[string]model.HistoryStats) float64 {
+	var per float64
+	for _, h := range history {
+		if h.Kind == j.Kind && (j.Project == "" || h.Project == "" || h.Project == j.Project) {
+			per = max(per, h.P95MemPerCore)
+		}
+	}
+	return per
+}
+
+// sizeForCores gives a job that asked for neither cores nor memory the
+// memory its runs used per core, for the cores it runs on. When the machine
+// lacks that memory, it runs on fewer cores, never fewer than it learned.
+func sizeForCores(m model.Machine, u Usage, j model.Job, n model.Needs, cores int, history map[string]model.HistoryStats, now time.Time) (int, model.Needs) {
+	per := LearnedMemPerCore(j, history)
+	if per <= 0 {
+		return cores, n
+	}
+	for c := cores; c > n.Cores; c-- {
+		sized := n
+		sized.MemMB = max(n.MemMB, withMemMargin(int(per*float64(c)))+n.SidecarMemMB)
+		if MachineFitsNow(m, u, j, sized, now) {
+			return c, sized
+		}
+	}
+	return max(n.Cores, 1), n
+}
+
 // Plan computes the next batch of scheduling actions from an immutable snapshot.
 func Plan(snap Snapshot) []Action {
 	now := snap.Now
@@ -636,11 +667,19 @@ func Plan(snap Snapshot) []Action {
 			}
 		}
 
+		granted := runCores(j, best.grantedCores, best.elastic, bookableCores(best.m)-used[best.m.Name].Cores)
+		booked := n
+		if j.Needs.Cores <= 0 && j.Needs.MemMB <= 0 && !best.elastic && clampNote == "" {
+			granted, booked = sizeForCores(best.m, used[best.m.Name], j, n, granted, snap.History, now)
+		}
 		start := Action{
 			Kind:         ActionStart,
 			JobID:        j.ID,
 			Machine:      best.m.Name,
-			GrantedCores: runCores(j, best.grantedCores, best.elastic, bookableCores(best.m)-used[best.m.Name].Cores),
+			GrantedCores: granted,
+		}
+		if booked.MemMB > n.MemMB {
+			start.RunMemMB = booked.MemMB
 		}
 		if clampNote != "" {
 			start.ClampMemMB = n.MemMB
@@ -651,7 +690,7 @@ func Plan(snap Snapshot) []Action {
 		start.Reason = vmPlacementNote(snap.Machines, best.m, j, n, nativeOvercommits, now)
 		actions = append(actions, start)
 		// Account for the reservation now so later placements this round see it.
-		u := used[best.m.Name].add(best.m, j, n, best.grantedCores)
+		u := used[best.m.Name].add(best.m, j, booked, best.grantedCores)
 		u.fresh += best.grantedCores
 		used[best.m.Name] = u
 	}

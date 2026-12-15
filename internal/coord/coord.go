@@ -902,6 +902,7 @@ func (c *Coordinator) scheduleTick() {
 			}
 			if j.Needs.Cores <= 0 {
 				j.RunCores = act.GrantedCores
+				j.RunMemMB = act.RunMemMB
 			}
 			if act.ClampMemMB > 0 {
 				j.MemClampMB = act.ClampMemMB
@@ -999,6 +1000,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 
 	history, _ := c.store.LoadHistoryStats()
 	eff := sched.EffectiveNeeds(j, history)
+	eff.MemMB = max(eff.MemMB, j.RunMemMB)
 	if from := sched.SizeOrigin(j, history); eff.MemMB != j.ReservedMemMB || eff.Cores != j.ReservedCores || from != j.SizedFrom {
 		j.ReservedMemMB = eff.MemMB
 		j.ReservedCores = eff.Cores
@@ -1390,6 +1392,14 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 // handleMemoryCapOOM ends a run stopped at its memory cap: it goes back to
 // the queue once with 1.5x the memory, else it is lost. Either way its log
 // gets one line that says so, and nothing calls it an infra failure.
+// ranOn is the cores j ran on: those it asked, else those it was given.
+func ranOn(j model.Job) int {
+	if j.Needs.Cores > 0 {
+		return j.Needs.Cores
+	}
+	return j.RunCores
+}
+
 func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB, peakMemMB int, reason string, logFile io.Writer) {
 	m = c.hostOf(m) // history, sizing and failures count against the physical machine
 	now := time.Now()
@@ -1399,7 +1409,7 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 		observed = capMemMB
 	}
 	// Record the observed peak as an OOM so learned sizing immediately raises above it.
-	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: observed, Outcome: "oom", At: now})
+	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: observed, RunCores: ranOn(j), Outcome: "oom", At: now})
 
 	// Compute 1.5x cap (rounded up to 512 MB), bounded by what some online
 	// machine can actually give the job: the placement filter's own answer,
@@ -1545,12 +1555,12 @@ func (c *Coordinator) finishJobSharing(jobID string, state model.JobState, exitC
 		sizedMem, sizedAvg, sizedPeak = 0, 0, 0
 	}
 	if state == model.StateDone {
-		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "done", At: now})
+		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, RunCores: ranOn(j), Outcome: "done", At: now})
 		if hist, err := c.store.LoadHistoryStats(); err == nil && !unmeasured {
 			j.SizingHint = sched.OverAskHint(j, hist)
 		}
 	} else if state == model.StateFailed {
-		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "failed", At: now})
+		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, RunCores: ranOn(j), Outcome: "failed", At: now})
 		active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
 		for _, act := range sched.GroupFailFast(j, active) {
 			c.cancelLocked(act.JobID, act.Reason, "fail_fast")

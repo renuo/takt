@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS machine_order (
 		`ALTER TABLE job_history ADD COLUMN peak_cpu_cores REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE job_history ADD COLUMN sidecar_peak_mb INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE job_history ADD COLUMN family TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE job_history ADD COLUMN run_cores INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE machines DROP COLUMN ssh_host`, // from when machines were reached over SSH
 	} {
 		_, _ = s.db.Exec(stmt)
@@ -428,6 +429,7 @@ type Run struct {
 	PeakMemMB              int
 	SidecarPeakMB          int // its compose sidecars' peaks, summed
 	AvgCores, PeakCores    float64
+	RunCores               int // the cores it ran on, so memory can be learned per core
 	Outcome                string
 	At                     time.Time
 }
@@ -435,9 +437,9 @@ type Run struct {
 // RecordRun adds a run to the history sizing learns from.
 func (s *Store) RecordRun(r Run) error {
 	_, err := s.db.Exec(
-		`INSERT INTO job_history(project, kind, machine, family, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome, recorded_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.Project, r.Kind, r.Machine, r.Family, r.DurationSec, r.PeakMemMB, r.SidecarPeakMB, r.AvgCores, r.PeakCores, r.Outcome, r.At.Unix(),
+		`INSERT INTO job_history(project, kind, machine, family, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, run_cores, outcome, recorded_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.Project, r.Kind, r.Machine, r.Family, r.DurationSec, r.PeakMemMB, r.SidecarPeakMB, r.AvgCores, r.PeakCores, r.RunCores, r.Outcome, r.At.Unix(),
 	)
 	return err
 }
@@ -489,7 +491,7 @@ func capKillOutvoted(passedSince []int, capMB int) bool {
 
 func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	rows, err := s.db.Query(
-		`SELECT project, kind, machine, family, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC, id DESC LIMIT 2000`,
+		`SELECT project, kind, machine, family, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, run_cores, outcome FROM job_history ORDER BY recorded_at DESC, id DESC LIMIT 2000`,
 	)
 	if err != nil {
 		return nil, err
@@ -502,6 +504,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		durs                   []float64
 		mems                   []float64
 		cores                  []float64
+		memPerCore             []float64
 		peakMem, sidecarPeak   int
 		pass, infra, sized     int
 		failedPeak             int
@@ -512,8 +515,8 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	for rows.Next() {
 		var project, kind, machine, family, outcome string
 		var dur, avgC, peakC float64
-		var peak, sidecarPeak int
-		if err := rows.Scan(&project, &kind, &machine, &family, &dur, &peak, &sidecarPeak, &avgC, &peakC, &outcome); err != nil {
+		var peak, sidecarPeak, runCores int
+		if err := rows.Scan(&project, &kind, &machine, &family, &dur, &peak, &sidecarPeak, &avgC, &peakC, &runCores, &outcome); err != nil {
 			return nil, err
 		}
 		k := kind + "\x00" + machine
@@ -554,6 +557,9 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			b.sized++
 			if peak > 0 {
 				b.mems = append(b.mems, float64(peak))
+				if runCores > 0 {
+					b.memPerCore = append(b.memPerCore, float64(peak)/float64(runCores))
+				}
 			}
 			if peak > b.peakMem {
 				b.peakMem = peak
@@ -581,6 +587,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		sort.Float64s(b.durs)
 		sort.Float64s(b.mems)
 		sort.Float64s(b.cores)
+		sort.Float64s(b.memPerCore)
 		out[k] = model.HistoryStats{
 			Project:       b.project,
 			Kind:          b.kind,
@@ -595,6 +602,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			FailedPeakMB:  b.failedPeak,
 			CapKillMB:     b.capKill,
 			P95AvgCores:   percentile(b.cores, 0.95),
+			P95MemPerCore: percentile(b.memPerCore, 0.95),
 			PassCount:     b.pass,
 			InfraFails:    b.infra,
 		}
