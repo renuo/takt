@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -332,12 +333,11 @@ env:
   RAILS_ENV: test
 services:
   postgres:
-    image: postgres:17
-    environment: { POSTGRES_HOST_AUTH_METHOD: trust }
-    tmpfs: /var/lib/postgresql/data
-    mem_limit: 2g
-  redis:
-    image: redis:7
+    environment: { POSTGRES_DB: app_test }
+    mem_limit: 1g
+  redis: 6
+  mailpit:
+    image: axllent/mailpit
 `})
 	cfg, _, err := FindAndLoad(dir)
 	if err != nil {
@@ -349,21 +349,76 @@ services:
 	if got, want := cfg.EnvList(), []string{"DATABASE_URL=postgresql://postgres@postgres/app_test", "RAILS_ENV=test"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("env = %v, want %v", got, want)
 	}
-	want := `{"postgres":{"environment":{"POSTGRES_HOST_AUTH_METHOD":"trust"},"image":"postgres:17","mem_limit":"2g",` +
-		`"tmpfs":"/var/lib/postgresql/data"},"redis":{"image":"redis:7"}}`
-	if string(cfg.Services) != want {
-		t.Errorf("services = %s\nwant       %s", cfg.Services, want)
+	var services map[string]map[string]any
+	if err := json.Unmarshal(cfg.Services, &services); err != nil {
+		t.Fatal(err)
+	}
+	pg := services["postgres"]
+	if pg["image"] != "postgres:17" || pg["mem_limit"] != "1g" || pg["healthcheck"] == nil {
+		t.Errorf("postgres = %v, want the defaults with mem_limit 1g", pg)
+	}
+	if env := pg["environment"].(map[string]any); env["POSTGRES_DB"] != "app_test" || env["POSTGRES_HOST_AUTH_METHOD"] != "trust" {
+		t.Errorf("postgres environment = %v, want both the default and takt.yml's", env)
+	}
+	if services["redis"]["image"] != "redis:6" {
+		t.Errorf("redis = %v, want redis:6", services["redis"])
+	}
+	if got := services["mailpit"]; !reflect.DeepEqual(got, map[string]any{"image": "axllent/mailpit"}) {
+		t.Errorf("mailpit = %v, want it as written", got)
 	}
 	if len(cfg.Warnings) > 0 {
 		t.Errorf("warnings = %v", cfg.Warnings)
 	}
 }
 
+func TestLoadYAMLServicesList(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"takt.yml": "services: [postgres, redis]\n"})
+	cfg, _, err := FindAndLoad(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var services map[string]map[string]any
+	if err := json.Unmarshal(cfg.Services, &services); err != nil {
+		t.Fatal(err)
+	}
+	if services["postgres"]["image"] != "postgres:17" || services["redis"]["image"] != "redis:7" {
+		t.Errorf("services = %v", services)
+	}
+}
+
+func TestLoadYAMLCommandLists(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"takt.yml": `
+prepare:
+  - bundle install
+  - yarn install
+jobs:
+  test:
+    run:
+      - bin/rails db:create
+      - bin/rails test
+  lint: [bin/rubocop, bin/erb_lint]
+`})
+	cfg, _, err := FindAndLoad(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Prepare.Command; got != "bundle install && yarn install" {
+		t.Errorf("prepare = %q", got)
+	}
+	if got := cfg.Jobs["test"].Run; got != "bin/rails db:create && bin/rails test" {
+		t.Errorf("test = %q", got)
+	}
+	if got := cfg.Jobs["lint"].Run; got != "bin/rubocop && bin/erb_lint" {
+		t.Errorf("lint = %q", got)
+	}
+}
+
 func TestLoadYAMLServicesNeedKeys(t *testing.T) {
 	for body, msg := range map[string]string{
-		"services: postgres:17\n":        "takt.yml:1: services: expected compose services",
-		"services:\n  postgres: pg:17\n": "takt.yml:2: services.postgres: expected compose keys",
-		"submodules: yes please\n":       "takt.yml:1: submodules: expected true or false",
+		"services: postgres:17\n":     "takt.yml:1: services: expected a list",
+		"services:\n  mailpit: 1.2\n": "takt.yml:2: services.mailpit: expected compose keys",
+		"services:\n  mailpit: {}\n":  "takt.yml:2: services.mailpit: needs an image",
+		"submodules: yes please\n":    "takt.yml:1: submodules: expected true or false",
 	} {
 		dir := writeFiles(t, map[string]string{"takt.yml": body})
 		if _, _, err := FindAndLoad(dir); err == nil || !strings.Contains(err.Error(), msg) {
