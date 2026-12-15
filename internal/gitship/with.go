@@ -2,6 +2,7 @@ package gitship
 
 import (
 	"fmt"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -69,6 +70,22 @@ func Layout(repoRoot string, with []string) (repoPath string, withPaths []string
 		withPaths = append(withPaths, p)
 	}
 	return repoPath, withPaths, nil
+}
+
+// Submodules lists the submodules checked out in repoRoot, slash-separated
+// from its top level. One that isn't initialized has nothing to ship.
+func Submodules(repoRoot string) ([]string, error) {
+	out, err := exec.Command("git", "-C", repoRoot, "submodule", "foreach", "--quiet", `echo "$sm_path"`).Output()
+	if err != nil {
+		return nil, fmt.Errorf("git submodule foreach: %w", err)
+	}
+	var paths []string
+	for _, p := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if p = strings.TrimSpace(p); p != "" {
+			paths = append(paths, filepath.ToSlash(p))
+		}
+	}
+	return paths, nil
 }
 
 // within says whether p is strictly inside dir.

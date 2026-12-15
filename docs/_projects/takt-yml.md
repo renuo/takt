@@ -14,6 +14,15 @@ Takt needs no config: `takt run -- <command>` runs anything in the project's `.d
 ```yaml
 image: .devcontainer             # optional; detected otherwise
 prepare: bin/setup --skip-server
+submodules: true                 # ship the checked-out submodules too
+
+services:                        # beside each Linux job, as in a compose file
+  postgres:
+    image: postgres:17
+    environment: { POSTGRES_HOST_AUTH_METHOD: trust }
+    mem_limit: 2g
+env:
+  DATABASE_URL: postgresql://postgres@postgres/app_test
 
 secrets:
   RAILS_MASTER_KEY: { from_file: config/master.key }
@@ -53,9 +62,12 @@ Over MCP, `run` takes `job` instead of `command`: `{"job": "test", "work_dir": "
 | Key | Description |
 | :--- | :--- |
 | `image` | The image Linux jobs run in: an image name, a Dockerfile path, or `.devcontainer`. Leave it out to detect `.devcontainer/`, then a root `Dockerfile`. A devcontainer's compose services start beside the job as sidecars. A job's output says in one line when a built image is ready (`takt: image ready (all 9 steps cached, 0.4s)`); a failed build prints its whole log. |
+| `services` | Containers that start beside each Linux job, written as compose services (`postgres: { image: postgres:17, mem_limit: 2g }`). The job reaches each one by its name. Relative paths in them are from the checkout. Use them or a devcontainer's compose file, not both. |
+| `env` | Plain variables every job gets, as `NAME: value` pairs. A job's own `env` and `--env` win. Not for secrets. |
 | `prepare` | A command run before each job, inside its image or macOS VM. A failure fails the job. |
 | `secrets` | Secrets every job gets. See [Secrets](#secrets). |
 | `windows` | What the project's Windows jobs need. See [Windows jobs](#windows-jobs). |
+| `submodules` | `true` ships the submodules checked out on the submitting machine with each job, as they are there, uncommitted changes included. Without it a job's submodules are empty folders. |
 | `with` | Other local git repositories every job builds against, one or a list, relative to `takt.yml`'s folder or absolute. See [Build against another local repository](#build-against-another-local-repository). |
 | `local` | Commands the agents' hook lets run in the agent's session, one or a list. See [Commands that stay local](#commands-that-stay-local). |
 | `hook` | What the agents' hook does with heavy work started in an agent's session: `rewrite` (the default) runs it as a Takt job in place, `deny` refuses it with the `takt run` line to use. `TAKT_HOOK=deny` in the environment does the same for every project. See [the hook](/hook/). |

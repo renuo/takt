@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -78,14 +79,17 @@ type Needs struct {
 // project's own Dockerfile) and which compose sidecars start beside it. Paths are
 // relative to the repository root.
 type Container struct {
-	Source      string            `json:"source"`            // what it was detected from, e.g. "Dockerfile" or ".devcontainer/devcontainer.json"
-	Project     string            `json:"project,omitempty"` // names its image and cache volumes, the same in every worktree
-	Image       string            `json:"image,omitempty"`
-	Dockerfile  string            `json:"dockerfile,omitempty"`
-	Context     string            `json:"context,omitempty"`
-	Target      string            `json:"target,omitempty"`
-	BuildArgs   map[string]string `json:"build_args,omitempty"`
-	Compose     []string          `json:"compose,omitempty"` // compose files whose services run as sidecars
+	Source     string            `json:"source"`            // what it was detected from, e.g. "Dockerfile" or ".devcontainer/devcontainer.json"
+	Project    string            `json:"project,omitempty"` // names its image and cache volumes, the same in every worktree
+	Image      string            `json:"image,omitempty"`
+	Dockerfile string            `json:"dockerfile,omitempty"`
+	Context    string            `json:"context,omitempty"`
+	Target     string            `json:"target,omitempty"`
+	BuildArgs  map[string]string `json:"build_args,omitempty"`
+	Compose    []string          `json:"compose,omitempty"` // compose files whose services run as sidecars
+	// Services are compose services from takt.yml (JSON), started as
+	// sidecars beside an image that isn't a compose service itself.
+	Services    json.RawMessage   `json:"services,omitempty"`
 	Service     string            `json:"service,omitempty"` // the compose service the job itself is
 	RunServices []string          `json:"run_services,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
@@ -904,6 +908,9 @@ type WithRepo struct {
 	RepoID      string `json:"repo_id"`
 	SnapshotRef string `json:"snapshot_ref"`
 	Commit      string `json:"commit"` // the snapshot: its HEAD with uncommitted and untracked files
+	// Submodule says it is a submodule of the job's own checkout (takt.yml
+	// submodules: true), placed inside it rather than beside it.
+	Submodule bool `json:"submodule,omitempty"`
 }
 
 // Name is what the job's TAKT_WITH_<NAME> variable calls it: its folder's

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -62,6 +63,7 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		for _, w := range cfg.Warnings {
 			note(ctx, "%s", w)
 		}
+		j.Env = append(cfg.EnvList(), j.Env...) // a later NAME= wins: the job's own env and --env
 	}
 	if (rerr != nil || repoRoot == "") && cfgRoot != "" {
 		repoRoot = cfgRoot
@@ -155,6 +157,11 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	if err := shipWith(ctx, cl, repoRoot, snapRef, append(slices.Clone(withDirs), j.WithDirs...), j); err != nil {
 		return nil, err
 	}
+	if cfg != nil && cfg.Submodules {
+		if err := shipSubmodules(ctx, cl, repoRoot, snapRef, j); err != nil {
+			return nil, err
+		}
+	}
 
 	if spec != nil {
 		// spec.GPU means Docker's NVIDIA runtime (--gpus all): cuda and
@@ -170,6 +177,12 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		}
 		if spec.GPU && !hasAny(j.Needs.Features, "gpu", "cuda", "nvenc") {
 			j.Needs.Features = append(j.Needs.Features, "cuda")
+		}
+		if cfg != nil && len(cfg.Services) > 0 {
+			if len(spec.Compose) > 0 {
+				return nil, fmt.Errorf("takt.yml has services, and %s starts its own with compose: keep them in one place", spec.Source)
+			}
+			spec.Services = cfg.Services
 		}
 		spec.Project = gitship.ProjectKey(repoRoot)
 		container.MeasureSidecars(repoRoot, spec)
@@ -247,6 +260,30 @@ func shipWith(ctx context.Context, cl *Client, repoRoot, snapRef string, dirs []
 		j.With = append(j.With, model.WithRepo{Dir: root, Path: places[i], RepoID: id, SnapshotRef: ref, Commit: sha})
 	}
 	j.RepoPath = repoPath
+	return nil
+}
+
+// shipSubmodules ships each submodule checked out in repoRoot (takt.yml
+// submodules: true) as it is there, like a --with repository, and records
+// it on j at its place inside the job's own checkout: the snapshot of the
+// checkout holds only the commit each one points to, not its files.
+func shipSubmodules(ctx context.Context, cl *Client, repoRoot, snapRef string, j *model.Job) error {
+	paths, err := gitship.Submodules(repoRoot)
+	if err != nil {
+		return err
+	}
+	for i, p := range paths {
+		dir := filepath.Join(repoRoot, filepath.FromSlash(p))
+		sha, err := gitship.SnapshotCommit(dir)
+		if err != nil {
+			return fmt.Errorf("snapshot submodule %s: %w", p, err)
+		}
+		id, ref := gitship.RepoID(dir), fmt.Sprintf("%s-sub-%d", snapRef, i+1)
+		if err := cl.PushSnapshot(ctx, dir, id, ref, sha); err != nil {
+			return fmt.Errorf("ship submodule %s: %w", p, err)
+		}
+		j.With = append(j.With, model.WithRepo{Dir: dir, Path: path.Join(j.RepoPath, p), RepoID: id, SnapshotRef: ref, Commit: sha, Submodule: true})
+	}
 	return nil
 }
 
