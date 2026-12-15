@@ -80,7 +80,7 @@ Over MCP, `run` takes `job` instead of `command`: `{"job": "test", "work_dir": "
 | :--- | :--- |
 | `run` | The command, run with `sh -c`, or a list of commands run one after the other until one fails. Required. |
 | `runs-on` | What the job needs, one or a list: `darwin`, `xcode`, `ios-simulator`, `windows`, `arm64`, `amd64`, or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`). Never a machine. |
-| `cores`, `mem` | Cores and memory (`512M`, `6G`). Leave them out to size from history. |
+| `cores`, `mem` | Cores and memory (`512M`, `6G`). Leave them out and Takt handles them: the job runs on the cores its machine has free and books the machine for what its last runs used, memory included. |
 | `gpu-mem` | GPU memory (`8G`). |
 | `timeout` | Seconds or a duration (`25m`). Default one hour. |
 | `priority` | `P0` (landing) to `P3` (idle). Default `P1`. |

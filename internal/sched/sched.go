@@ -473,8 +473,13 @@ func awakeAs(m model.Machine) model.Machine {
 // learned size below what the job asked books the machine for what the job
 // really keeps busy, but CPU is a weight, not a cap: the job still runs on
 // the cores it asked for. Only an elastic grant, made because no machine has
-// the room now, runs it on fewer.
-func runCores(j model.Job, granted int, elastic bool) int {
+// the room now, runs it on fewer. A job that asked for no cores runs on all
+// the machine has free: what it learned only books the machine, or a suite
+// that ran on one core would learn one core and never get more.
+func runCores(j model.Job, granted int, elastic bool, free int) int {
+	if j.Needs.Cores <= 0 && !elastic {
+		return max(granted, free)
+	}
 	if !elastic && j.Needs.Cores > granted {
 		return j.Needs.Cores
 	}
@@ -635,7 +640,7 @@ func Plan(snap Snapshot) []Action {
 			Kind:         ActionStart,
 			JobID:        j.ID,
 			Machine:      best.m.Name,
-			GrantedCores: runCores(j, best.grantedCores, best.elastic),
+			GrantedCores: runCores(j, best.grantedCores, best.elastic, bookableCores(best.m)-used[best.m.Name].Cores),
 		}
 		if clampNote != "" {
 			start.ClampMemMB = n.MemMB
