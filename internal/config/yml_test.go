@@ -153,7 +153,7 @@ func TestLoadYAMLErrorsNameFileLineAndKey(t *testing.T) {
 		"secrets:\n  A: { from_env: X, from_file: y }\n":         "takt.yml:2: secrets.A: set from_env or from_file, not both",
 		"secrets:\n  A: ''\n":                                    "takt.yml:2: secrets.A: is empty",
 		"jobs:\n  test:\n    run: x\n   mem: 1G\n":               "takt.yml: line ",
-		"- just\n- a list\n":                                     "takt.yml:1: expected keys (image, prepare, secrets, windows, with, local, hook, jobs) at the top",
+		"- just\n- a list\n":                                     "takt.yml:1: expected keys (image, services, env, prepare, secrets, submodules, windows, with, local, hook, jobs) at the top",
 		"jobs:\n  test:\n    run: x\n    env: [A=1]\n":           "takt.yml:4: jobs.test.env: expected NAME: value pairs",
 		"jobs:\n  test:\n    run: x\n    here: sometimes\n":      "takt.yml:4: jobs.test.here: expected true or false",
 		"secrets:\n  A: { from_vault: x }\n":                     `takt.yml:2: secrets.A: unknown key "from_vault"`,
@@ -320,5 +320,54 @@ func TestLoadYAMLHook(t *testing.T) {
 	}
 	if _, err := LoadYAML(filepath.Join(writeFiles(t, map[string]string{"takt.yml": "hook: block\n"}), "takt.yml")); err == nil {
 		t.Error("hook: block should fail")
+	}
+}
+
+func TestLoadYAMLServicesEnvAndSubmodules(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"takt.yml": `
+image: ghcr.io/acme/ci:3.4
+submodules: true
+env:
+  DATABASE_URL: postgresql://postgres@postgres/app_test
+  RAILS_ENV: test
+services:
+  postgres:
+    image: postgres:17
+    environment: { POSTGRES_HOST_AUTH_METHOD: trust }
+    tmpfs: /var/lib/postgresql/data
+    mem_limit: 2g
+  redis:
+    image: redis:7
+`})
+	cfg, _, err := FindAndLoad(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Submodules {
+		t.Error("submodules: true wasn't read")
+	}
+	if got, want := cfg.EnvList(), []string{"DATABASE_URL=postgresql://postgres@postgres/app_test", "RAILS_ENV=test"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("env = %v, want %v", got, want)
+	}
+	want := `{"postgres":{"environment":{"POSTGRES_HOST_AUTH_METHOD":"trust"},"image":"postgres:17","mem_limit":"2g",` +
+		`"tmpfs":"/var/lib/postgresql/data"},"redis":{"image":"redis:7"}}`
+	if string(cfg.Services) != want {
+		t.Errorf("services = %s\nwant       %s", cfg.Services, want)
+	}
+	if len(cfg.Warnings) > 0 {
+		t.Errorf("warnings = %v", cfg.Warnings)
+	}
+}
+
+func TestLoadYAMLServicesNeedKeys(t *testing.T) {
+	for body, msg := range map[string]string{
+		"services: postgres:17\n":        "takt.yml:1: services: expected compose services",
+		"services:\n  postgres: pg:17\n": "takt.yml:2: services.postgres: expected compose keys",
+		"submodules: yes please\n":       "takt.yml:1: submodules: expected true or false",
+	} {
+		dir := writeFiles(t, map[string]string{"takt.yml": body})
+		if _, _, err := FindAndLoad(dir); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%q: err = %v, want %q", body, err, msg)
+		}
 	}
 }

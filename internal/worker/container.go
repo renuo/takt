@@ -758,6 +758,17 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		for k, v := range svcEnv {
 			env[k] = v
 		}
+	} else if len(c.Services) > 0 {
+		services, names, err := container.InlineServices(&c)
+		if err != nil {
+			return ExecResult{ExitCode: 1, FailReason: err.Error()}
+		}
+		sidecars = names
+		for _, name := range names {
+			if services[name].DeclaredMemMB() == 0 {
+				unlimited = append(unlimited, name)
+			}
+		}
 	}
 
 	if why := tidyBeforeJob(out); why != "" { // before a build or a pull fills the disk further
@@ -781,6 +792,18 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		args := []string{"compose", "-p", sidecarProject}
 		for _, f := range c.Compose {
 			args = append(args, "-f", filepath.Join(repoRoot, f))
+		}
+		if len(c.Compose) == 0 {
+			// takt.yml's services: relative paths in them are from the checkout.
+			f, err := os.CreateTemp("", "takt-services-*.json")
+			if err != nil {
+				return ExecResult{ExitCode: 1, InfraError: "write services: " + err.Error()}
+			}
+			raw, _ := json.Marshal(map[string]json.RawMessage{"services": c.Services})
+			_, _ = f.Write(raw)
+			_ = f.Close()
+			defer os.Remove(f.Name())
+			args = append(args, "--project-directory", repoRoot, "-f", f.Name())
 		}
 		// A sidecar that sets no memory limit gets the job's sidecar allowance,
 		// so one can't take the machine; ones that set a limit keep it. With

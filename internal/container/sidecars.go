@@ -3,6 +3,7 @@ package container
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -77,11 +78,36 @@ func SidecarMemory(services map[string]ComposeService, c *model.Container) (tota
 	return totalMB, allDeclared
 }
 
+// InlineServices reads takt.yml's services (c.Services): each one starts
+// beside the job, which is no compose service itself.
+func InlineServices(c *model.Container) (map[string]ComposeService, []string, error) {
+	if c == nil || len(c.Services) == 0 {
+		return nil, nil, nil
+	}
+	var services map[string]ComposeService
+	if err := json.Unmarshal(c.Services, &services); err != nil {
+		return nil, nil, fmt.Errorf("takt.yml services: %w", err)
+	}
+	names := make([]string, 0, len(services))
+	for name := range services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return services, names, nil
+}
+
 // MeasureSidecars fills c's sidecar memory from its compose files, read on
 // this machine with `docker compose config`. Without docker it leaves them
 // unset and the scheduler counts one default sidecar.
 func MeasureSidecars(repoRoot string, c *model.Container) {
-	if c == nil || len(c.Compose) == 0 {
+	if c == nil {
+		return
+	}
+	if services, _, err := InlineServices(c); err == nil && len(services) > 0 {
+		c.SidecarMemMB, c.SidecarsDeclared = SidecarMemory(services, c)
+		return
+	}
+	if len(c.Compose) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

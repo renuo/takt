@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -61,7 +62,7 @@ func LoadYAML(path string) (*Config, error) {
 		return cfg, nil
 	}
 	if root.Kind != yaml.MappingNode {
-		return nil, p.errf(root, "", "expected keys (image, prepare, secrets, windows, with, local, hook, jobs) at the top")
+		return nil, p.errf(root, "", "expected keys (image, services, env, prepare, secrets, submodules, windows, with, local, hook, jobs) at the top")
 	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		k, v := root.Content[i], root.Content[i+1]
@@ -76,6 +77,18 @@ func LoadYAML(path string) (*Config, error) {
 			}
 		case "prepare":
 			if cfg.Prepare.Command, err = p.str(v, "prepare"); err != nil {
+				return nil, err
+			}
+		case "env":
+			if cfg.Env, err = p.env(v, "env"); err != nil {
+				return nil, err
+			}
+		case "services":
+			if cfg.Services, err = p.services(v); err != nil {
+				return nil, err
+			}
+		case "submodules":
+			if cfg.Submodules, err = p.boolean(v, "submodules"); err != nil {
 				return nil, err
 			}
 		case "secrets":
@@ -470,6 +483,43 @@ func (p *ymlParser) duration(n *yaml.Node, key string) (int, error) {
 		return 0, p.errf(n, key, "%q is not a timeout (use seconds like 1500, or 25m, 2h)", s)
 	}
 	return int(d.Seconds()), nil
+}
+
+func (p *ymlParser) boolean(n *yaml.Node, key string) (bool, error) {
+	if isNull(n) {
+		return false, nil
+	}
+	if n.Kind != yaml.ScalarNode || (n.Value != "true" && n.Value != "false") {
+		return false, p.errf(n, key, "expected true or false")
+	}
+	return n.Value == "true", nil
+}
+
+// services takes compose services, written as in a compose file, and gives
+// them as JSON: the worker starts them beside each Linux job, as it starts a
+// devcontainer's compose services.
+func (p *ymlParser) services(n *yaml.Node) ([]byte, error) {
+	if isNull(n) {
+		return nil, nil
+	}
+	if n.Kind != yaml.MappingNode {
+		return nil, p.errf(n, "services", "expected compose services, each a name with keys like image")
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		if v.Kind != yaml.MappingNode {
+			return nil, p.errf(v, "services."+k.Value, "expected compose keys like image and environment")
+		}
+	}
+	var m map[string]any
+	if err := n.Decode(&m); err != nil {
+		return nil, p.errf(n, "services", "%v", err)
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return nil, p.errf(n, "services", "%v", err)
+	}
+	return raw, nil
 }
 
 func (p *ymlParser) env(n *yaml.Node, key string) (map[string]string, error) {

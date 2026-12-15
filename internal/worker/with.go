@@ -61,11 +61,20 @@ func checkoutJob(cacheBase string, req ExecRequest, remote string, clone bool, o
 		}
 	}
 	if len(req.With) > 0 && out != nil {
-		var names []string
+		var names, subs []string
 		for _, w := range req.With {
-			names = append(names, w.Path)
+			if w.Submodule {
+				subs = append(subs, w.Path)
+			} else {
+				names = append(names, w.Path)
+			}
 		}
-		fmt.Fprintf(out, "takt: building against %s, beside %s\n", strings.Join(names, ", "), req.RepoPath)
+		if len(names) > 0 {
+			fmt.Fprintf(out, "takt: building against %s, beside %s\n", strings.Join(names, ", "), req.RepoPath)
+		}
+		if len(subs) > 0 {
+			fmt.Fprintf(out, "takt: with %d submodules as they are on the submitting machine\n", len(subs))
+		}
 	}
 	return root, repoRoot, objects, nil
 }
@@ -97,7 +106,9 @@ func jobRootOf(repoRoot string, req ExecRequest) string {
 func withEnv(req ExecRequest, root string, join func(root, p string) string) []string {
 	var env []string
 	for _, w := range req.With {
-		env = append(env, w.Name()+"="+join(root, w.Path))
+		if !w.Submodule {
+			env = append(env, w.Name()+"="+join(root, w.Path))
+		}
 	}
 	return env
 }

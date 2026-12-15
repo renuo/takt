@@ -13,6 +13,9 @@ type Config struct {
 	Image      string                  // run jobs in this image instead of a detected one
 	Dockerfile string                  // build jobs' image from this Dockerfile
 	Prepare    PrepareConfig           // runs before each job, in its container or macOS VM
+	Env        map[string]string       // plain variables every job gets; a job's own env and --env win
+	Services   []byte                  // compose services (JSON) that start beside each Linux job, as sidecars
+	Submodules bool                    // ship the checkout's initialized submodules with each job
 	Secrets    map[string]SecretSource // resolved by the submitter, sealed to the worker
 	Jobs       map[string]Job          // named jobs, run with `takt run <name>`
 	Windows    WindowsConfig           // what the project's Windows jobs need
@@ -132,4 +135,18 @@ func FindAndLoad(dir string) (*Config, string, error) {
 func isFile(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && !st.IsDir()
+}
+
+// EnvList is takt.yml's env as NAME=value pairs, sorted by name.
+func (c *Config) EnvList() []string {
+	names := make([]string, 0, len(c.Env))
+	for k := range c.Env {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	out := make([]string, 0, len(names))
+	for _, k := range names {
+		out = append(out, k+"="+c.Env[k])
+	}
+	return out
 }
