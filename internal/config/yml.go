@@ -87,6 +87,10 @@ func LoadYAML(path string) (*Config, error) {
 			if cfg.Services, err = p.services(v); err != nil {
 				return nil, err
 			}
+		case "packages":
+			if cfg.Packages, err = p.list(v, "packages"); err != nil {
+				return nil, err
+			}
 		case "submodules":
 			if cfg.Submodules, err = p.boolean(v, "submodules"); err != nil {
 				return nil, err

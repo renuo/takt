@@ -178,6 +178,12 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		if spec.GPU && !hasAny(j.Needs.Features, "gpu", "cuda", "nvenc") {
 			j.Needs.Features = append(j.Needs.Features, "cuda")
 		}
+		if cfg != nil && len(cfg.Packages) > 0 {
+			if spec.Image == "" {
+				return nil, fmt.Errorf("takt.yml has packages, which go on top of an image: add them to %s instead", spec.Source)
+			}
+			spec.Packages = cfg.Packages
+		}
 		if cfg != nil && len(cfg.Services) > 0 {
 			if len(spec.Compose) > 0 {
 				return nil, fmt.Errorf("takt.yml has services, and %s starts its own with compose: keep them in one place", spec.Source)
