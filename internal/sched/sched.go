@@ -487,12 +487,21 @@ func runCores(j model.Job, granted int, elastic bool, free int) int {
 	return granted
 }
 
-// LearnedMemPerCore is the memory j's runs used per core they ran on, in MB:
+// LearnedMemPerCore is the memory j's runs used per core they ran on, in MB,
+// or else the runs of its project's jobs of the same family:
 // a test suite starts a worker per core, so what it needs grows with them.
 func LearnedMemPerCore(j model.Job, history map[string]model.HistoryStats) float64 {
 	var per float64
 	for _, h := range history {
 		if h.Kind == j.Kind && (j.Project == "" || h.Project == "" || h.Project == j.Project) {
+			per = max(per, h.P95MemPerCore)
+		}
+	}
+	if per > 0 || j.Family == "" || j.Project == "" {
+		return per
+	}
+	for _, h := range history {
+		if h.Family == j.Family && h.Project == j.Project {
 			per = max(per, h.P95MemPerCore)
 		}
 	}
@@ -502,9 +511,14 @@ func LearnedMemPerCore(j model.Job, history map[string]model.HistoryStats) float
 // sizeForCores gives a job that asked for neither cores nor memory the
 // memory its runs used per core, for the cores it runs on. When the machine
 // lacks that memory, it runs on fewer cores, never fewer than it learned.
+// Until a run has shown its memory per core, it runs on the cores it learned,
+// as its memory was learned on about as many.
 func sizeForCores(m model.Machine, u Usage, j model.Job, n model.Needs, cores int, history map[string]model.HistoryStats, now time.Time) (int, model.Needs) {
 	per := LearnedMemPerCore(j, history)
 	if per <= 0 {
+		if n.Cores > 0 {
+			return min(cores, n.Cores), n
+		}
 		return cores, n
 	}
 	for c := cores; c > n.Cores; c-- {

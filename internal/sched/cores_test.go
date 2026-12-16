@@ -190,7 +190,7 @@ func TestALearnedSizeBooksTheMachineButTheJobRunsOnTheCoresItAsked(t *testing.T)
 func TestAJobThatAskedNoCoresRunsOnTheFreeOnes(t *testing.T) {
 	now := time.Now()
 	m := model.Machine{Name: "tower", Cores: 32, MemTotalMB: 94208, MemAvailMB: 80000, Online: true, Features: []string{"linux"}}
-	hist := map[string]model.HistoryStats{"unit": {Kind: "unit", SizeRuns: 5, PeakMemMB: 4000, P95MemMB: 4000, P95AvgCores: 1}}
+	hist := map[string]model.HistoryStats{"unit": {Kind: "unit", SizeRuns: 5, PeakMemMB: 4000, P95MemMB: 4000, P95AvgCores: 1, P95MemPerCore: 250}}
 	j := model.Job{ID: "j", Kind: "unit", State: model.StateQueued, SnapshotRef: "s", CreatedAt: now}
 
 	acts := Plan(Snapshot{Now: now, Machines: []model.Machine{m}, Queued: []model.Job{j}, History: hist})
@@ -219,5 +219,30 @@ func TestAJobThatAskedNoCoresGetsTheMemoryForThem(t *testing.T) {
 	acts = Plan(Snapshot{Now: now, Machines: []model.Machine{m}, Queued: []model.Job{j}, History: hist})
 	if len(acts) != 1 || acts[0].Kind != ActionStart || acts[0].GrantedCores >= 20 || acts[0].GrantedCores < 5 {
 		t.Fatalf("got %+v, want fewer cores, as many as its memory allows", acts)
+	}
+}
+
+func TestAJobThatAskedNoCoresStaysOnItsLearnedCoresUntilItsMemoryPerCoreIsKnown(t *testing.T) {
+	now := time.Now()
+	m := model.Machine{Name: "tower", Cores: 32, MemTotalMB: 94208, MemAvailMB: 80000, Online: true, Features: []string{"linux"}}
+	// Its runs used 7 GB on about 9 cores, before Takt measured memory per core.
+	hist := map[string]model.HistoryStats{"unit": {Kind: "unit", SizeRuns: 5, PeakMemMB: 7000, P95MemMB: 7000, P95AvgCores: 9}}
+	j := model.Job{ID: "j", Kind: "unit", State: model.StateQueued, SnapshotRef: "s", CreatedAt: now}
+
+	acts := Plan(Snapshot{Now: now, Machines: []model.Machine{m}, Queued: []model.Job{j}, History: hist})
+	if len(acts) != 1 || acts[0].Kind != ActionStart || acts[0].GrantedCores > 12 {
+		t.Fatalf("got %+v, want it on about the cores its memory was learned on, not all 32", acts)
+	}
+
+	// A job of the same family with another name has shown it: 600 MB a core.
+	j.Project, j.Family = "fredi", "bin/check"
+	hist["unit"] = model.HistoryStats{Kind: "unit", Project: "fredi", Family: "bin/check", SizeRuns: 5, PeakMemMB: 7000, P95MemMB: 7000, P95AvgCores: 9}
+	hist["fredi unit"] = model.HistoryStats{Kind: "fredi unit", Project: "fredi", Family: "bin/check", SizeRuns: 5, P95MemPerCore: 600}
+	acts = Plan(Snapshot{Now: now, Machines: []model.Machine{m}, Queued: []model.Job{j}, History: hist})
+	if len(acts) != 1 || acts[0].Kind != ActionStart || acts[0].GrantedCores <= 12 {
+		t.Fatalf("got %+v, want it on more cores, sized from its family", acts)
+	}
+	if want := 600 * acts[0].GrantedCores; acts[0].RunMemMB < want {
+		t.Fatalf("holds %d MB on %d cores, want at least %d", acts[0].RunMemMB, acts[0].GrantedCores, want)
 	}
 }
