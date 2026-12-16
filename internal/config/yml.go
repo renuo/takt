@@ -76,7 +76,7 @@ func LoadYAML(path string) (*Config, error) {
 				return nil, err
 			}
 		case "prepare":
-			if cfg.Prepare.Command, err = p.commands(v, "prepare"); err != nil {
+			if cfg.Prepare.Command, err = p.str(v, "prepare"); err != nil {
 				return nil, err
 			}
 		case "env":
@@ -85,10 +85,6 @@ func LoadYAML(path string) (*Config, error) {
 			}
 		case "services":
 			if cfg.Services, err = p.services(v); err != nil {
-				return nil, err
-			}
-		case "packages":
-			if cfg.Packages, err = p.list(v, "packages"); err != nil {
 				return nil, err
 			}
 		case "submodules":
@@ -370,11 +366,6 @@ func (p *ymlParser) job(name string, n *yaml.Node) (Job, error) {
 		j.Run = strings.TrimSpace(n.Value)
 		return j, nil
 	}
-	if n.Kind == yaml.SequenceNode { // test: [bin/setup, bin/rails test]
-		var err error
-		j.Run, err = p.commands(n, at)
-		return j, err
-	}
 	if n.Kind != yaml.MappingNode {
 		return j, p.errf(n, at, "expected a command, or keys like run and mem")
 	}
@@ -384,7 +375,7 @@ func (p *ymlParser) job(name string, n *yaml.Node) (Job, error) {
 		key := at + "." + k.Value
 		switch k.Value {
 		case "run":
-			j.Run, err = p.commands(v, key)
+			j.Run, err = p.str(v, key)
 		case "runs-on":
 			j.RunsOn, err = p.list(v, key)
 			for _, l := range j.RunsOn {
@@ -504,81 +495,31 @@ func (p *ymlParser) boolean(n *yaml.Node, key string) (bool, error) {
 	return n.Value == "true", nil
 }
 
-// services takes the services that start beside each Linux job: a list of
-// names (postgres, redis), a name with a version (postgres: 16), or compose
-// keys laid over the service's defaults. They come out as compose services in
-// JSON.
+// services takes compose services, written as in a compose file, and gives
+// them as JSON: the worker starts them beside each Linux job, as it starts a
+// devcontainer's compose services.
 func (p *ymlParser) services(n *yaml.Node) ([]byte, error) {
 	if isNull(n) {
 		return nil, nil
 	}
-	out := map[string]any{}
-	add := func(at *yaml.Node, name string, svc map[string]any) error {
-		full, err := withDefaults(name, svc)
-		if err != nil {
-			return p.errf(at, "services."+name, "%v", err)
-		}
-		out[name] = full
-		return nil
+	if n.Kind != yaml.MappingNode {
+		return nil, p.errf(n, "services", "expected compose services, each a name with keys like image")
 	}
-	switch n.Kind {
-	case yaml.SequenceNode: // [postgres, redis]
-		for _, item := range n.Content {
-			if item.Kind != yaml.ScalarNode {
-				return nil, p.errf(item, "services", "expected a list of names like postgres")
-			}
-			if err := add(item, item.Value, map[string]any{}); err != nil {
-				return nil, err
-			}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		if v.Kind != yaml.MappingNode {
+			return nil, p.errf(v, "services."+k.Value, "expected compose keys like image and environment")
 		}
-	case yaml.MappingNode:
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			k, v := n.Content[i], n.Content[i+1]
-			svc := map[string]any{}
-			switch {
-			case isNull(v):
-			case v.Kind == yaml.ScalarNode: // postgres: 16
-				if knownService(k.Value, svc) == "" {
-					return nil, p.errf(v, "services."+k.Value, "expected compose keys like image and environment")
-				}
-				svc["image"] = k.Value + ":" + v.Value
-			case v.Kind == yaml.MappingNode:
-				if err := v.Decode(&svc); err != nil {
-					return nil, p.errf(v, "services."+k.Value, "%v", err)
-				}
-			default:
-				return nil, p.errf(v, "services."+k.Value, "expected a version or compose keys like image")
-			}
-			if err := add(v, k.Value, svc); err != nil {
-				return nil, err
-			}
-		}
-	default:
-		return nil, p.errf(n, "services", "expected a list like [postgres, redis], or services by name")
 	}
-	raw, err := json.Marshal(out)
+	var m map[string]any
+	if err := n.Decode(&m); err != nil {
+		return nil, p.errf(n, "services", "%v", err)
+	}
+	raw, err := json.Marshal(m)
 	if err != nil {
 		return nil, p.errf(n, "services", "%v", err)
 	}
 	return raw, nil
-}
-
-// commands takes a command, or a list of commands that run one after the
-// other and stop at the first that fails.
-func (p *ymlParser) commands(n *yaml.Node, key string) (string, error) {
-	if n.Kind != yaml.SequenceNode {
-		return p.str(n, key)
-	}
-	var parts []string
-	for _, item := range n.Content {
-		if item.Kind != yaml.ScalarNode {
-			return "", p.errf(item, key, "expected a list of commands")
-		}
-		if c := strings.TrimSpace(item.Value); c != "" {
-			parts = append(parts, c)
-		}
-	}
-	return strings.Join(parts, " && "), nil
 }
 
 func (p *ymlParser) env(n *yaml.Node, key string) (map[string]string, error) {

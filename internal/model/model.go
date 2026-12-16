@@ -90,8 +90,7 @@ type Container struct {
 	// Services are compose services from takt.yml (JSON), started as
 	// sidecars beside an image that isn't a compose service itself.
 	Services    json.RawMessage   `json:"services,omitempty"`
-	Packages    []string          `json:"packages,omitempty"` // Debian packages installed on top of Image
-	Service     string            `json:"service,omitempty"`  // the compose service the job itself is
+	Service     string            `json:"service,omitempty"` // the compose service the job itself is
 	RunServices []string          `json:"run_services,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
 	GPU         bool              `json:"gpu,omitempty"`

@@ -775,9 +775,6 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		return ExecResult{ExitCode: 1, InfraError: why}
 	}
 	image, err := ensureImage(ctx, repoRoot, project, &c, registryFor(req), out)
-	if err == nil && len(c.Packages) > 0 {
-		image, err = withPackages(ctx, image, c.Packages, out)
-	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ExecResult{ExitCode: 124, InfraError: "timeout"}

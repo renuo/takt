@@ -15,7 +15,6 @@ type Config struct {
 	Prepare    PrepareConfig           // runs before each job, in its container or macOS VM
 	Env        map[string]string       // plain variables every job gets; a job's own env and --env win
 	Services   []byte                  // compose services (JSON) that start beside each Linux job, as sidecars
-	Packages   []string                // Debian packages added to the image, once per machine
 	Submodules bool                    // ship the checkout's initialized submodules with each job
 	Secrets    map[string]SecretSource // resolved by the submitter, sealed to the worker
 	Jobs       map[string]Job          // named jobs, run with `takt run <name>`

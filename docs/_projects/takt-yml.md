@@ -16,10 +16,11 @@ image: .devcontainer             # optional; detected otherwise
 prepare: bin/setup --skip-server
 submodules: true                 # ship the checked-out submodules too
 
-services:                        # beside each Linux job; the job starts once they're ready
-  postgres: 16                   # or [postgres, redis] for the defaults
-  redis:
-    mem_limit: 1g                # compose keys change a default
+services:                        # beside each Linux job, as in a compose file
+  postgres:
+    image: postgres:17
+    environment: { POSTGRES_HOST_AUTH_METHOD: trust }
+    mem_limit: 2g
 env:
   DATABASE_URL: postgresql://postgres@postgres/app_test
 
@@ -31,9 +32,7 @@ secrets:
 jobs:
   lint: bin/rubocop
   test:
-    run:                         # one after the other, stopping at the first failure
-      - bin/rails db:prepare
-      - bin/rails test
+    run: bin/rails test
     mem: 6G
   system:
     run: bin/rails test:system
@@ -63,10 +62,9 @@ Over MCP, `run` takes `job` instead of `command`: `{"job": "test", "work_dir": "
 | Key | Description |
 | :--- | :--- |
 | `image` | The image Linux jobs run in: an image name, a Dockerfile path, or `.devcontainer`. Leave it out to detect `.devcontainer/`, then a root `Dockerfile`. A devcontainer's compose services start beside the job as sidecars. A job's output says in one line when a built image is ready (`takt: image ready (all 9 steps cached, 0.4s)`); a failed build prints its whole log. |
-| `services` | Containers that start beside each Linux job; the job reaches each one by its name. `postgres`, `mysql` and `redis` come ready for tests: data in memory, no durability, no password, and a health check, so the job starts only once they take connections. List them (`[postgres, redis]`), give a version (`postgres: 16`), or give compose keys, which replace a default (`environment` adds to it). Other services are compose services with an `image`. Relative paths in them are from the checkout. Use them or a devcontainer's compose file, not both. |
+| `services` | Containers that start beside each Linux job, written as compose services (`postgres: { image: postgres:17, mem_limit: 2g }`). The job reaches each one by its name. Relative paths in them are from the checkout. Use them or a devcontainer's compose file, not both. |
 | `env` | Plain variables every job gets, as `NAME: value` pairs. A job's own `env` and `--env` win. Not for secrets. |
-| `packages` | Debian packages installed on top of `image`, for what the image lacks (`[zbar-tools, pdftk-java]`). Takt builds that once per machine and keeps it until the image or the list changes. |
-| `prepare` | A command, or a list of commands, run before each job, inside its image or macOS VM. A failure fails the job. |
+| `prepare` | A command run before each job, inside its image or macOS VM. A failure fails the job. |
 | `secrets` | Secrets every job gets. See [Secrets](#secrets). |
 | `windows` | What the project's Windows jobs need. See [Windows jobs](#windows-jobs). |
 | `submodules` | `true` ships the submodules checked out on the submitting machine with each job, as they are there, uncommitted changes included. Without it a job's submodules are empty folders. |
@@ -79,7 +77,7 @@ Over MCP, `run` takes `job` instead of `command`: `{"job": "test", "work_dir": "
 
 | Key | Description |
 | :--- | :--- |
-| `run` | The command, run with `sh -c`, or a list of commands run one after the other until one fails. Required. |
+| `run` | The command, run with `sh -c`. Required. |
 | `runs-on` | What the job needs, one or a list: `darwin`, `xcode`, `ios-simulator`, `windows`, `arm64`, `amd64`, or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`). Never a machine. |
 | `cores`, `mem` | Cores and memory (`512M`, `6G`). Leave them out and Takt handles them: the job runs on the cores its machine has free and books the machine for what its last runs used, memory included. |
 | `gpu-mem` | GPU memory (`8G`). |
